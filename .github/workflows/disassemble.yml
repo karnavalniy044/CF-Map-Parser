@@ -1,68 +1,80 @@
 name: Analyze CounterFlame ARM64
+
 on:
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   analyze:
     runs-on: macos-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name: Check input file
+
+      - name: Check input
         run: |
-          if [ ! -f methods.bin ]; then
-            echo "ERROR: methods.bin not found in repository root"
+          test -f methods.bin || {
+            echo "methods.bin not found"
             exit 1
-          fi
-          echo "Input file:"
+          }
           ls -lh methods.bin
-      - name: Install Capstone
+
+      - name: Setup Python environment
         run: |
-          python3 -m pip install capstone
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install capstone
+
       - name: Disassemble ARM64 methods
         run: |
           cat > analyze.py <<'PY'
-          from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+          from capstone import Cs, CS_ARCH_ARM64
+
           INPUT = "methods.bin"
           OUTPUT = "disassembly.txt"
           CHUNK_SIZE = 0x2000
+
           METHODS = [
               ("SimWorld.ReadBody", 0x16FF6B4),
               ("CollisionWorld.Read", 0x16FFF50),
               ("MatchPoints.Read", 0x16FB8A0),
           ]
+
           with open(INPUT, "rb") as f:
               binary = f.read()
+
           expected = CHUNK_SIZE * len(METHODS)
+
           if len(binary) != expected:
               raise SystemExit(
-                  f"Invalid methods.bin size: {len(binary)}, "
-                  f"expected {expected}"
+                  f"Wrong file size: {len(binary)}, expected {expected}"
               )
-          md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
-          md.detail = False
+
+          md = Cs(CS_ARCH_ARM64, 0)
+
           with open(OUTPUT, "w") as out:
               for index, (name, address) in enumerate(METHODS):
                   start = index * CHUNK_SIZE
                   code = binary[start:start + CHUNK_SIZE]
-                  out.write("\n")
-                  out.write("=" * 70 + "\n")
-                  out.write(f"{name} @ {address:#x}\n")
-                  out.write("=" * 70 + "\n")
-                  count = 0
+
+                  out.write(f"\n===== {name} @ {address:#x} =====\n")
+
                   for ins in md.disasm(code, address):
                       out.write(
                           f"{ins.address:#010x}: "
                           f"{ins.mnemonic:8} {ins.op_str}\n"
                       )
-                      count += 1
-                  out.write(f"\nInstructions: {count}\n")
-          print("Disassembly completed.")
-          print("Output:", OUTPUT)
+
+          print("Disassembly completed")
+
           PY
-          python3 analyze.py
-      - name: Upload disassembly artifact
+
+          .venv/bin/python analyze.py
+
+      - name: Upload result
         uses: actions/upload-artifact@v4
         with:
           name: counterflame-disassembly
