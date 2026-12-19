@@ -1,48 +1,111 @@
-name: Export Dust2 2D map
 
-on:
-  workflow_dispatch:
+#!/usr/bin/env python3
+import gzip
+import math
+import struct
+from pathlib import Path
+from collections import Counter
 
-permissions:
-  contents: read
+SOURCE = Path("Dust2.cfworld.cfz")
+OUT = Path("out")
+START = 0x310
+RECORD_SIZE = 48
 
-jobs:
-  export:
-    name: Build 2D Dust2 map
-    runs-on: ubuntu-latest
+def load_map():
+    raw = SOURCE.read_bytes()
+    try:
+        data = gzip.decompress(raw)
+    except OSError:
+        data = raw
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+    if data[:8] != b"CFWLD005":
+        raise RuntimeError("Неверный формат карты")
+    return data
 
-      - name: Check required files
-        run: |
-          echo "Repository files:"
-          ls -la
-          echo "Checking parser..."
-          test -f export_dust2_2d.py
-          echo "Checking map..."
-          test -f Dust2.cfworld.cfz
+def floats_at(data, offset):
+    return struct.unpack_from("<12f", data, offset)
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+def main():
+    data = load_map()
+    OUT.mkdir(exist_ok=True)
 
-      - name: Parse map and render SVG
-        run: python3 export_dust2_2d.py
+    print("Размер карты:", len(data))
+    print("Начало анализа:", hex(START))
 
-      - name: Check output
-        run: |
-          echo "Generated files:"
-          ls -lah out/
-          test -f out/dust2_topdown.svg
-          test -f out/dust2_2d_report.txt
+    records = []
+    rejected = Counter()
 
-      - name: Upload 2D map
-        uses: actions/upload-artifact@v4
-        with:
-          name: dust2-2d-map
-          path: out/
-          if-no-files-found: error
-          retention-days: 30
+    pos = START
+    while pos + RECORD_SIZE <= len(data):
+        values = floats_at(data, pos)
+
+        if not all(math.isfinite(v) for v in values):
+            rejected["nonfinite"] += 1
+            pos += RECORD_SIZE
+            continue
+
+        # Проверяем первые девять значений как три XYZ-точки.
+        xyz = values[:9]
+
+        if any(abs(v) > 10000 for v in xyz):
+            rejected["out_of_range"] += 1
+            pos += RECORD_SIZE
+            continue
+
+        a = xyz[0:3]
+        b = xyz[3:6]
+        c = xyz[6:9]
+
+        ab = (b[0]-a[0], b[1]-a[1], b[2]-a[2])
+        ac = (c[0]-a[0], c[1]-a[1], c[2]-a[2])
+
+        cross = (
+            ab[1]*ac[2] - ab[2]*ac[1],
+            ab[2]*ac[0] - ab[0]*ac[2],
+            ab[0]*ac[1] - ab[1]*ac[0]
+        )
+
+        area2 = math.sqrt(sum(v*v for v in cross))
+
+        if area2 < 0.001:
+            rejected["degenerate"] += 1
+            pos += RECORD_SIZE
+            continue
+
+        records.append((pos, values))
+        pos += RECORD_SIZE
+
+    report = [
+        "CFWLD005 DIAGNOSTIC",
+        f"File size: {len(data)}",
+        f"Start: {START:#x}",
+        f"Record size: {RECORD_SIZE}",
+        f"Candidate records: {len(records)}",
+        f"Rejected: {dict(rejected)}",
+        "",
+        "FIRST 30 RECORDS:"
+    ]
+
+    for offset, values in records[:30]:
+        report.append(
+            f"{offset:#010x}: " +
+            " ".join(f"{v:.4f}" for v in values)
+        )
+
+    report += ["", "LAST 10 RECORDS:"]
+
+    for offset, values in records[-10:]:
+        report.append(
+            f"{offset:#010x}: " +
+            " ".join(f"{v:.4f}" for v in values)
+        )
+
+    (OUT / "geometry_diagnostic.txt").write_text(
+        "\n".join(report)
+    )
+
+    print("\n".join(report[:12]))
+    print("Отчёт записан в out/geometry_diagnostic.txt")
+
+if __name__ == "__main__":
+    main()
