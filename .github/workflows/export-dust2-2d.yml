@@ -8,14 +8,36 @@ permissions:
 
 jobs:
   export:
+    name: Build 2D Dust2 map
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Parse map and render top-down SVG
-        run: python3 tools/export_dust2_2d.py
+      - name: Check required files
+        run: |
+          echo "Repository files:"
+          ls -la
+          echo "Checking parser..."
+          test -f export_dust2_2d.py
+          echo "Checking map..."
+          test -f Dust2.cfworld.cfz
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Parse map and render SVG
+        run: python3 export_dust2_2d.py
+
+      - name: Check output
+        run: |
+          echo "Generated files:"
+          ls -lah out/
+          test -f out/dust2_topdown.svg
+          test -f out/dust2_2d_report.txt
 
       - name: Upload 2D map
         uses: actions/upload-artifact@v4
