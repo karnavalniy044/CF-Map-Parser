@@ -1,0 +1,26 @@
+name: Export Dust2 2D map
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Parse map and render top-down SVG
+        run: python3 tools/export_dust2_2d.py
+
+      - name: Upload 2D map
+        uses: actions/upload-artifact@v4
+        with:
+          name: dust2-2d-map
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
