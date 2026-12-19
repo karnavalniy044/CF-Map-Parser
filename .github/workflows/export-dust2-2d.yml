@@ -1,111 +1,37 @@
+name: Diagnose Dust2 geometry
 
-#!/usr/bin/env python3
-import gzip
-import math
-import struct
-from pathlib import Path
-from collections import Counter
+"on":
+  workflow_dispatch:
 
-SOURCE = Path("Dust2.cfworld.cfz")
-OUT = Path("out")
-START = 0x310
-RECORD_SIZE = 48
+permissions:
+  contents: read
 
-def load_map():
-    raw = SOURCE.read_bytes()
-    try:
-        data = gzip.decompress(raw)
-    except OSError:
-        data = raw
+jobs:
+  diagnose:
+    name: Inspect Dust2 geometry records
+    runs-on: ubuntu-latest
 
-    if data[:8] != b"CFWLD005":
-        raise RuntimeError("Неверный формат карты")
-    return data
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-def floats_at(data, offset):
-    return struct.unpack_from("<12f", data, offset)
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
-def main():
-    data = load_map()
-    OUT.mkdir(exist_ok=True)
+      - name: Run geometry diagnostic
+        run: python3 export_dust2_2d.py
 
-    print("Размер карты:", len(data))
-    print("Начало анализа:", hex(START))
+      - name: Verify diagnostic
+        run: |
+          test -f out/geometry_diagnostic.txt
+          cat out/geometry_diagnostic.txt
 
-    records = []
-    rejected = Counter()
-
-    pos = START
-    while pos + RECORD_SIZE <= len(data):
-        values = floats_at(data, pos)
-
-        if not all(math.isfinite(v) for v in values):
-            rejected["nonfinite"] += 1
-            pos += RECORD_SIZE
-            continue
-
-        # Проверяем первые девять значений как три XYZ-точки.
-        xyz = values[:9]
-
-        if any(abs(v) > 10000 for v in xyz):
-            rejected["out_of_range"] += 1
-            pos += RECORD_SIZE
-            continue
-
-        a = xyz[0:3]
-        b = xyz[3:6]
-        c = xyz[6:9]
-
-        ab = (b[0]-a[0], b[1]-a[1], b[2]-a[2])
-        ac = (c[0]-a[0], c[1]-a[1], c[2]-a[2])
-
-        cross = (
-            ab[1]*ac[2] - ab[2]*ac[1],
-            ab[2]*ac[0] - ab[0]*ac[2],
-            ab[0]*ac[1] - ab[1]*ac[0]
-        )
-
-        area2 = math.sqrt(sum(v*v for v in cross))
-
-        if area2 < 0.001:
-            rejected["degenerate"] += 1
-            pos += RECORD_SIZE
-            continue
-
-        records.append((pos, values))
-        pos += RECORD_SIZE
-
-    report = [
-        "CFWLD005 DIAGNOSTIC",
-        f"File size: {len(data)}",
-        f"Start: {START:#x}",
-        f"Record size: {RECORD_SIZE}",
-        f"Candidate records: {len(records)}",
-        f"Rejected: {dict(rejected)}",
-        "",
-        "FIRST 30 RECORDS:"
-    ]
-
-    for offset, values in records[:30]:
-        report.append(
-            f"{offset:#010x}: " +
-            " ".join(f"{v:.4f}" for v in values)
-        )
-
-    report += ["", "LAST 10 RECORDS:"]
-
-    for offset, values in records[-10:]:
-        report.append(
-            f"{offset:#010x}: " +
-            " ".join(f"{v:.4f}" for v in values)
-        )
-
-    (OUT / "geometry_diagnostic.txt").write_text(
-        "\n".join(report)
-    )
-
-    print("\n".join(report[:12]))
-    print("Отчёт записан в out/geometry_diagnostic.txt")
-
-if __name__ == "__main__":
-    main()
+      - name: Upload diagnostic
+        uses: actions/upload-artifact@v4
+        with:
+          name: dust2-geometry-diagnostic
+          path: out/geometry_diagnostic.txt
+          if-no-files-found: error
+          retention-days: 30
