@@ -1,0 +1,56 @@
+
+name: Inspect Dust2 map
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decompress and inspect
+        run: |
+          python3 - <<'PY'
+          import gzip, hashlib
+          from pathlib import Path
+
+          raw = Path("Dust2.cfworld.cfz").read_bytes()
+          data = gzip.decompress(raw)
+          Path("Dust2.decompressed.bin").write_bytes(data)
+
+          out = [
+              f"Compressed: {len(raw)}",
+              f"Decompressed: {len(data)}",
+              f"SHA256: {hashlib.sha256(data).hexdigest()}",
+              "HEADER:",
+              data[:1024].hex(" "),
+              "STRINGS:"
+          ]
+
+          start = None
+          for i, b in enumerate(data + b"\0"):
+              if 32 <= b < 127:
+                  if start is None:
+                      start = i
+              elif start is not None:
+                  if i-start >= 4:
+                      out.append(f"{start:#x}: {data[start:i].decode('ascii','replace')}")
+                  start = None
+
+          Path("map_report.txt").write_text("\n".join(out))
+          print("Inspection complete")
+
+          PY
+
+      - name: Save report to repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add map_report.txt
+          git commit -m "Add Dust2 map inspection report" || true
+          git push
