@@ -1,0 +1,57 @@
+name: Analyze CounterFlame ARM64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  analyze:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Capstone
+        run: |
+          python3 -m pip install capstone
+
+      - name: Disassemble map methods
+        run: |
+          cat > analyze.py <<'PY'
+          from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+          from capstone.arm64 import *
+
+          path = "libil2cpp.so"
+
+          methods = {
+              "SimWorld.ReadBody": 0x16FF6B4,
+              "CollisionWorld.Read": 0x16FFF50,
+              "MatchPoints.Read": 0x16FB8A0,
+          }
+
+          with open(path, "rb") as f:
+              binary = f.read()
+
+          md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+          md.detail = True
+
+          with open("disassembly.txt", "w") as out:
+              for name, offset in methods.items():
+                  out.write(f"\n===== {name} @ {offset:#x} =====\n")
+                  code = binary[offset:offset + 0x500]
+                  for ins in md.disasm(code, offset):
+                      out.write(
+                          f"{ins.address:#010x}: "
+                          f"{ins.mnemonic:8} {ins.op_str}\n"
+                      )
+
+          print("Created disassembly.txt")
+          PY
+
+          python3 analyze.py
+
+      - name: Upload disassembly
+        uses: actions/upload-artifact@v4
+        with:
+          name: counterflame-disassembly
+          path: disassembly.txt
