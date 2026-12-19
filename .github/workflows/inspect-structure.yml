@@ -1,0 +1,45 @@
+
+name: Inspect Dust2 structure
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inspect binary
+        run: |
+          python3 - <<'PY'
+          import gzip, struct
+          from pathlib import Path
+
+          d = gzip.decompress(Path("Dust2.cfworld.cfz").read_bytes())
+          out = [f"SIZE: {len(d)}"]
+
+          for start, end in [(0x2f0, 0x1000), (0x1000, 0x2000)]:
+              out.append(f"\n--- {start:#x} to {end:#x} ---")
+              for p in range(start, end, 16):
+                  out.append(f"{p:08x}: {d[p:p+16].hex(' ')}")
+
+          out.append("\n--- FLOATS / INTS ---")
+          for p in range(0x2f8, 0x1000, 4):
+              u = struct.unpack_from("<I", d, p)[0]
+              f = struct.unpack_from("<f", d, p)[0]
+              out.append(f"{p:#06x}: {u:#010x} | {f:.8g}")
+
+          Path("structure_report.txt").write_text("\n".join(out))
+          PY
+
+      - name: Save report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add structure_report.txt
+          git commit -m "Add structure report" || true
+          git push
